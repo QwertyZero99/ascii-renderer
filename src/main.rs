@@ -1,7 +1,9 @@
+use std::io::{self, Write};
+
 const WIDTH: i32 = 80;
 const HEIGHT: i32 = 30;
 
-const SCALE: f32 = 12f32;
+const SCALE: f32 = 24f32;
 const CAMERA_DISTANCE: f32 = 4f32;
 
 struct Vec3([f32; 3]);
@@ -25,7 +27,7 @@ impl Vec3 {
 
         Vec3([
             self.x(),
-            self.y() * cos + self.z() * sin,
+            self.y() * cos - self.z() * sin,
             self.y() * sin + self.z() * cos,
         ])
     }
@@ -37,7 +39,7 @@ impl Vec3 {
         Vec3([
             self.x() * cos + self.z() * sin,
             self.y(),
-            -self.z() * sin + self.z() * cos,
+            -self.x() * sin + self.z() * cos,
         ])
     }
 
@@ -46,7 +48,7 @@ impl Vec3 {
         let sin = angle.sin();
 
         Vec3([
-            self.x() * cos + self.y() * sin,
+            self.x() * cos - self.y() * sin,
             self.x() * sin + self.y() * cos,
             self.z(),
         ])
@@ -63,6 +65,7 @@ impl Vec3 {
     }
 }
 
+#[derive(Copy, Clone)]
 struct Vec2([i32; 2]);
 
 impl Vec2 {
@@ -103,7 +106,7 @@ impl Buffer {
     }
 
     fn set_char(&mut self, loc: Vec2, c: char) {
-        self.0[loc.x() as usize][loc.y() as usize] = c;
+        self.0[loc.y() as usize][loc.x() as usize] = c;
     }
 
     fn draw_line(&mut self, start: Vec2, end: Vec2, c: char) {
@@ -119,8 +122,8 @@ impl Buffer {
         let mut y = start.y();
 
         loop {
-            if 0 <= x && x < WIDTH && 0 <= y && y <= HEIGHT {
-                self.set_char(Vec2([start.y(), end.x()]), c);
+            if 0 <= x && x < WIDTH && 0 <= y && y < HEIGHT {
+                self.set_char(Vec2([x, y]), c);
             }
 
             if x == end.x() && y == end.y() {
@@ -140,20 +143,66 @@ impl Buffer {
             }
         }
     }
-    fn render(&mut self) {}
-    fn draw(&self) {
-        clear_screen();
+
+    fn render(&mut self, ax: f32, ay: f32, az: f32) {
+        self.clear(' ');
+
+        // Rotate and project all vertices
+        let projected: Vec<Vec2> = VERTICES
+            .iter()
+            .map(|v| v.rotate_x(ax).rotate_y(ay).rotate_z(az).project())
+            .collect();
+
+        // Draw all edges
+        for &(start, end) in EDGES.iter() {
+            self.draw_line(projected[start].clone(), projected[end].clone(), '#');
+        }
     }
 
-    fn clear(&mut self) {
-        for _ in 0..WIDTH {
-            for _ in 0..HEIGHT {}
+    fn draw(&self) {
+        clear_screen();
+        for row in self.0.iter() {
+            for ch in row.iter() {
+                print!("{}", ch);
+            }
+            print!("\n");
+        }
+    }
+
+    fn clear(&mut self, c: char) {
+        for y in 0..HEIGHT as usize {
+            for x in 0..WIDTH as usize {
+                self.0[y][x] = c;
+            }
         }
     }
 }
 
+fn setup_terminal() {
+    print!(
+        "\x1B[?1049h\
+         \x1B[?25l\
+         \x1B[?7l\
+         \x1B[2J\
+         \x1B[H"
+    );
+
+    io::stdout().flush().unwrap();
+}
+
+fn restore_terminal() {
+    print!(
+        "\x1B[0m\
+         \x1B[?7h\
+         \x1B[?25h\
+         \x1B[?1049l"
+    );
+
+    io::stdout().flush().unwrap();
+}
+
 fn clear_screen() {
-    print!("\033[H\033[J");
+    print!("\x1B[H");
 }
 
 fn main() {
@@ -163,11 +212,16 @@ fn main() {
     let mut ay = 0f32;
     let mut az = 0f32;
 
+    setup_terminal();
+
     loop {
-        buffer.render();
+        buffer.render(ax, ay, az);
         buffer.draw();
+
         ax += 0.03;
         ay += 0.04;
         az += 0.02;
+
+        std::thread::sleep(std::time::Duration::from_millis(16));
     }
 }
