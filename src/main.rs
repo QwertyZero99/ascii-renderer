@@ -1,4 +1,7 @@
+mod vec;
+
 use std::io::{self, Write};
+use vec::{Vec2, Vec3};
 
 /// The width of the terminal screen in characters.
 const WIDTH: i32 = 151;
@@ -10,63 +13,12 @@ const SCALE: f32 = 40f32;
 /// The distance from the cube on the Z axis.
 const CAMERA_DISTANCE: f32 = 4f32;
 
-/// A point in 3D space.
-struct Vec3([f32; 3]);
+/// The characters to use for each lighting level.
+const SHADING: &[u8] = b" .:-=+*#%@";
 
 impl Vec3 {
-    /// The x component of the vector.
-    fn x(&self) -> f32 {
-        self.0[0]
-    }
-
-    /// The y component of the vector.
-    fn y(&self) -> f32 {
-        self.0[1]
-    }
-
-    /// The z component of the vector.
-    fn z(&self) -> f32 {
-        self.0[2]
-    }
-
-    /// Rotate the point around the x axis.
-    fn rotate_x(&self, angle: f32) -> Vec3 {
-        let cos = angle.cos();
-        let sin = angle.sin();
-
-        Vec3([
-            self.x(),
-            self.y() * cos - self.z() * sin,
-            self.y() * sin + self.z() * cos,
-        ])
-    }
-
-    /// Rotate the point around the y axis.
-    fn rotate_y(&self, angle: f32) -> Vec3 {
-        let cos = angle.cos();
-        let sin = angle.sin();
-
-        Vec3([
-            self.x() * cos + self.z() * sin,
-            self.y(),
-            -self.x() * sin + self.z() * cos,
-        ])
-    }
-
-    /// Rotate the point around the z axis.
-    fn rotate_z(&self, angle: f32) -> Vec3 {
-        let cos = angle.cos();
-        let sin = angle.sin();
-
-        Vec3([
-            self.x() * cos - self.y() * sin,
-            self.x() * sin + self.y() * cos,
-            self.z(),
-        ])
-    }
-
     /// Project the point to 2D screenspace.
-    fn project(&self) -> Vec2 {
+    pub fn project(&self) -> Vec2 {
         let depth = self.z() + CAMERA_DISTANCE;
         let factor = SCALE / depth;
 
@@ -74,22 +26,6 @@ impl Vec3 {
             ((WIDTH / 2) as f32 + self.x() * factor * 2f32) as i32,
             ((HEIGHT / 2) as f32 + self.y() * factor) as i32,
         ])
-    }
-}
-
-/// A 2D point in screenspace (uses ints).
-#[derive(Copy, Clone)]
-struct Vec2([i32; 2]);
-
-impl Vec2 {
-    /// The x component of the vector.
-    fn x(&self) -> i32 {
-        self.0[0]
-    }
-
-    /// The y component of the vector.
-    fn y(&self) -> i32 {
-        self.0[1]
     }
 }
 
@@ -113,6 +49,16 @@ const EDGES: [(usize, usize); 12] = [
     (0, 1), (1, 2), (2, 3), (3, 0),
     (4, 5), (5, 6), (6, 7), (7, 4),
     (0, 4), (1, 5), (2, 6), (3, 7),
+];
+
+/// The faces of the cube's topology.
+const FACES: [[usize; 4]; 6] = [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+    [0, 1, 5, 4],
+    [2, 3, 7, 6],
+    [0, 3, 7, 4],
+    [1, 2, 6, 5],
 ];
 
 /// Stores the screen as a buffer, allows rendering and drawing.
@@ -168,15 +114,18 @@ impl Buffer {
         }
     }
 
-    /// Draws the cube to the buffer with the given rotations.
+    /// Draws the cube to the buffer with the given cube rotations.
     fn render(&mut self, ax: f32, ay: f32, az: f32) {
         self.clear(' ');
 
-        // Rotate and project all vertices
-        let projected: Vec<Vec2> = VERTICES
+        // Rotate each vertex
+        let rotated: Vec<Vec3> = VERTICES
             .iter()
-            .map(|v| v.rotate_x(ax).rotate_y(ay).rotate_z(az).project())
+            .map(|v| v.rotate_x(ax).rotate_y(ay).rotate_z(az))
             .collect();
+
+        // Project all rotated vertices
+        let projected: Vec<Vec2> = rotated.iter().map(|v| v.project()).collect();
 
         // Draw all edges
         for &(start, end) in EDGES.iter() {
@@ -226,6 +175,9 @@ fn clear_screen() {
 fn main() {
     setup_terminal();
     let mut buffer = Buffer::new(' ');
+
+    // The global scene light
+    let light = Vec3([0.0, 0.0, -1.0]).normalize();
 
     // The current rotation of the cube along each axis.
     let mut ax = 0f32;
