@@ -1,4 +1,5 @@
 /// A point in 3D space.
+#[derive(Copy, Clone)]
 pub struct Vec3(pub [f32; 3]);
 
 impl Vec3 {
@@ -96,18 +97,18 @@ impl Vec3 {
     }
 }
 
-/// A 2D point in screenspace (uses ints).
+/// A 2D point in screenspace.
 #[derive(Copy, Clone)]
-pub struct Vec2(pub [i32; 2]);
+pub struct Vec2(pub [f32; 2]);
 
 impl Vec2 {
     /// The x component of the vector.
-    pub fn x(&self) -> i32 {
+    pub fn x(&self) -> f32 {
         self.0[0]
     }
 
     /// The y component of the vector.
-    pub fn y(&self) -> i32 {
+    pub fn y(&self) -> f32 {
         self.0[1]
     }
 }
