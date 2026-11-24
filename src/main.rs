@@ -1,5 +1,7 @@
-mod vec;
+pub mod obj;
+pub mod vec;
 
+use obj::{Model, parse_obj};
 use std::io::{self, Write};
 use vec::{Vec2, Vec3};
 
@@ -30,38 +32,6 @@ impl Vec3 {
     }
 }
 
-/// The vertices of an orthoganal cube.
-#[rustfmt::skip]
-const VERTICES: [Vec3; 8] = [
-    Vec3([-1.0, -1.0, -1.0]),
-    Vec3([ 1.0, -1.0, -1.0]),
-    Vec3([ 1.0,  1.0, -1.0]),
-    Vec3([-1.0,  1.0, -1.0]),
-
-    Vec3([-1.0, -1.0,  1.0]),
-    Vec3([ 1.0, -1.0,  1.0]),
-    Vec3([ 1.0,  1.0,  1.0]),
-    Vec3([-1.0,  1.0,  1.0]),
-];
-
-/// The edges of the cube's topology, describe which vertices connect.
-#[rustfmt::skip]
-const EDGES: [(usize, usize); 12] = [
-    (0, 1), (1, 2), (2, 3), (3, 0),
-    (4, 5), (5, 6), (6, 7), (7, 4),
-    (0, 4), (1, 5), (2, 6), (3, 7),
-];
-
-/// The faces of the cube's topology.
-const FACES: [[usize; 4]; 6] = [
-    [3, 2, 1, 0],
-    [7, 6, 5, 4],
-    [4, 5, 1, 0],
-    [6, 7, 3, 2],
-    [7, 4, 0, 3],
-    [5, 6, 2, 1],
-];
-
 /// Stores the screen as a buffer, allows rendering and drawing.
 struct Buffer {
     pixels: [[char; WIDTH as usize]; HEIGHT as usize],
@@ -78,7 +48,7 @@ impl Buffer {
     }
 
     fn draw_triangle(&mut self, points: &[Vec2; 3], depths: &[f32; 3], intensities: &[f32; 3]) {
-        // 1. Calculate the triangle's screen-space bounding box, clamp to screen.
+        // calculate the triangle's screen-space bounding box, clamp to screen
         let min_x = points
             .iter()
             .copied()
@@ -108,7 +78,7 @@ impl Buffer {
             .unwrap()
             .clamp(0.0, (HEIGHT - 1) as f32);
 
-        // 3. Calculate the barycentric denominator.
+        // calculate the barycentric denominator
         let a = points[0];
         let b = points[1];
         let c = points[2];
@@ -118,26 +88,25 @@ impl Buffer {
             return;
         }
 
-        // Precalculate reciprocal vertex depths.
+        // precalculate reciprocal vertex depths.
         let inv_depths = [1.0 / depths[0], 1.0 / depths[1], 1.0 / depths[2]];
 
-        // Iterate over every pixel in the bounding box.
+        // iterate over every pixel in the bounding box.
         for y in min_y.floor() as usize..=max_y.ceil() as usize {
             for x in min_x.floor() as usize..=max_x.ceil() as usize {
-                // Calculate barycentric coordinates.
+                // Calculate barycentric coordinates
                 let (alpha, beta, gamma) =
                     Self::barycentric(Vec2([x as f32, y as f32]), a, b, c, d);
 
-                // Check whether the pixel is inside the triangle.
+                // Check if pixel is in triangle
                 if alpha < 0.0 || beta < 0.0 || gamma < 0.0 {
                     continue;
                 }
 
-                // Interpolate brightness smoothly.
+                // interpolate stuff
                 let intensity =
                     alpha * intensities[0] + beta * intensities[1] + gamma * intensities[2];
 
-                // Perspective-correct depth interpolation.
                 let inv_depth =
                     alpha * inv_depths[0] + beta * inv_depths[1] + gamma * inv_depths[2];
 
@@ -156,11 +125,8 @@ impl Buffer {
         }
     }
 
-    /// Returns the alpha, beta, and gamma coordinates of the given point
+    /// Returns the alpha, beta, and gamma coordinates of the given point, note d is precalculated for whole triangle
     fn barycentric(p: Vec2, a: Vec2, b: Vec2, c: Vec2, denominator: f32) -> (f32, f32, f32) {
-        // Denominator is precalculated for the whole triangle.
-        // let denominator = (b.y() - c.y()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.y() - c.y());
-
         let alpha =
             ((b.y() - c.y()) * (p.x() - c.x()) + (c.x() - b.x()) * (p.y() - c.y())) / denominator;
 
@@ -172,7 +138,7 @@ impl Buffer {
         (alpha, beta, gamma)
     }
 
-    /// Gives the character to use given the brightness of a pixel.
+    /// gives the character to use given the brightness of a pixel
     fn brightness_to_char(intensity: f32) -> char {
         let index = (intensity.clamp(0.0, 1.0) * (SHADING.len() - 1) as f32) as usize;
 
@@ -180,18 +146,19 @@ impl Buffer {
     }
 
     /// Draws the cube to the buffer with the given cube rotations, and global scene light.
-    fn render(&mut self, ax: f32, ay: f32, az: f32, light: &Vec3) {
+    fn render(&mut self, model: &Model, ax: f32, ay: f32, az: f32, light: &Vec3) {
         self.clear(' ');
 
-        // Rotate each vertex.
-        let rotated: [Vec3; 8] =
-            std::array::from_fn(|i| VERTICES[i].rotate_x(ax).rotate_y(ay).rotate_z(az));
+        let rotated: Vec<Vec3> = model
+            .vertices
+            .iter()
+            .map(|v| v.rotate_x(ax).rotate_y(ay).rotate_z(az))
+            .collect();
 
-        // Project all rotated vertices.
-        let projected: [Vec2; 8] = std::array::from_fn(|i| rotated[i].project());
+        let projected: Vec<Vec2> = rotated.iter().map(|v| v.project()).collect();
 
         // Draw each face using a single normal and intensity.
-        for face in FACES.iter() {
+        for face in model.faces.iter() {
             let a = &rotated[face[0]];
             let b = &rotated[face[1]];
             let c = &rotated[face[2]];
@@ -202,7 +169,7 @@ impl Buffer {
             // Calculate one brightness value for the entire face.
             let intensity = 0.15 + 0.85 * normal.dot(light).max(0.0);
 
-            // First triangle: 0, 1, 2.
+            // First triangle: vertices 0, 1, 2
             let points_1 = [projected[face[0]], projected[face[1]], projected[face[2]]];
 
             let depth_1 = [
@@ -213,7 +180,7 @@ impl Buffer {
 
             let brightness_1 = [intensity; 3];
 
-            // Second triangle: 0, 2, 3.
+            // Second triangle: vertices 0, 2, 3
             let points_2 = [projected[face[0]], projected[face[2]], projected[face[3]]];
 
             let depth_2 = [
@@ -276,8 +243,10 @@ fn main() {
     setup_terminal();
     let mut buffer = Buffer::new(' ');
 
+    let model = parse_obj("models/cube.obj".to_string());
+
     // The global scene light
-    let light = Vec3([0.0, 0.0, -1.0]).normalize();
+    let light = Vec3([1.0, 1.0, 1.0]).normalize();
 
     // The current rotation of the cube along each axis.
     let mut ax = 0f32;
@@ -286,7 +255,7 @@ fn main() {
 
     loop {
         // Render to the buffer, and then draw it.
-        buffer.render(ax, ay, az, &light);
+        buffer.render(&model, ax, ay, az, &light);
         buffer.draw();
 
         // Rotate the cube

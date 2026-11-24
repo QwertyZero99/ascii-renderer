@@ -3,6 +3,9 @@
 pub struct Vec3(pub [f32; 3]);
 
 impl Vec3 {
+    pub fn new(x: f32, y: f32, z: f32) -> Self {
+        Self([x, y, z])
+    }
     /// The x component of the vector.
     pub fn x(&self) -> f32 {
         self.0[0]
