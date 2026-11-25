@@ -1,8 +1,10 @@
 pub mod obj;
 pub mod vec;
 
-use obj::{Model, parse_obj};
+use clap::Parser;
+use obj::Model;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use vec::{Vec2, Vec3};
 
 /// The width of the terminal screen in characters.
@@ -10,20 +12,15 @@ const WIDTH: i32 = 151;
 /// The height of the terminal screen in characters.
 const HEIGHT: i32 = 45;
 
-/// The apparent size of the cube, used in projection.
-const SCALE: f32 = 40f32;
-/// The distance from the cube on the Z axis.
-const CAMERA_DISTANCE: f32 = 4f32;
-
 /// The characters to use for each lighting level.
 const SHADING: &[u8] =
     " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$".as_bytes();
 
 impl Vec3 {
     /// Project the point to 2D screenspace.
-    pub fn project(&self) -> Vec2 {
-        let depth = self.z() + CAMERA_DISTANCE;
-        let factor = SCALE / depth;
+    pub fn project(&self, camera_distance: f32, scale: f32) -> Vec2 {
+        let depth = self.z() + camera_distance;
+        let factor = scale / depth;
 
         Vec2([
             ((WIDTH / 2) as f32 + self.x() * factor * 2f32),
@@ -47,7 +44,13 @@ impl Buffer {
         }
     }
 
-    fn draw_triangle(&mut self, points: &[Vec2; 3], depths: &[f32; 3], intensities: &[f32; 3]) {
+    fn draw_triangle(
+        &mut self,
+        points: &[Vec2; 3],
+        depths: &[f32; 3],
+        intensities: &[f32; 3],
+        render_settings: &RenderSettings,
+    ) {
         // calculate the triangle's screen-space bounding box, clamp to screen
         let min_x = points
             .iter()
@@ -119,7 +122,8 @@ impl Buffer {
                 // Perform depth test.
                 if depth < self.depth[y][x] {
                     self.depth[y][x] = depth;
-                    self.pixels[y][x] = Self::brightness_to_char(intensity);
+                    self.pixels[y][x] =
+                        Self::brightness_to_char(intensity, render_settings.shading);
                 }
             }
         }
@@ -139,14 +143,21 @@ impl Buffer {
     }
 
     /// gives the character to use given the brightness of a pixel
-    fn brightness_to_char(intensity: f32) -> char {
-        let index = (intensity.clamp(0.0, 1.0) * (SHADING.len() - 1) as f32) as usize;
+    fn brightness_to_char(intensity: f32, shading: &[u8]) -> char {
+        let index = (intensity.clamp(0.0, 1.0) * (shading.len() - 1) as f32) as usize;
 
-        SHADING[index] as char
+        shading[index] as char
     }
 
-    /// Draws the cube to the buffer with the given cube rotations, and global scene light.
-    fn render(&mut self, model: &Model, ax: f32, ay: f32, az: f32, light: &Vec3) {
+    /// Draws the model to the buffer with the given model rotations, and global scene light.
+    fn render(
+        &mut self,
+        model: &Model,
+        ax: f32,
+        ay: f32,
+        az: f32,
+        render_settings: &RenderSettings,
+    ) {
         self.clear(' ');
 
         let rotated: Vec<Vec3> = model
@@ -155,45 +166,46 @@ impl Buffer {
             .map(|v| v.rotate_x(ax).rotate_y(ay).rotate_z(az))
             .collect();
 
-        let projected: Vec<Vec2> = rotated.iter().map(|v| v.project()).collect();
+        let projected: Vec<Vec2> = rotated
+            .iter()
+            .map(|v| v.project(render_settings.camera_distance, render_settings.scale))
+            .collect();
 
-        // Draw each face using a single normal and intensity.
+        // Draw each face
         for face in model.faces.iter() {
+            if face.len() < 3 {
+                continue;
+            }
+
+            // Calculate the face normal using the first three vertices.
             let a = &rotated[face[0]];
             let b = &rotated[face[1]];
             let c = &rotated[face[2]];
 
-            // Calculate the face normal.
             let normal = b.sub(a).cross(&c.sub(a)).normalize();
 
-            // Calculate one brightness value for the entire face.
-            let intensity = 0.15 + 0.85 * normal.dot(light).max(0.0);
+            let intensity = 0.15 + 0.85 * normal.dot(&render_settings.light).max(0.0);
 
-            // First triangle: vertices 0, 1, 2
-            let points_1 = [projected[face[0]], projected[face[1]], projected[face[2]]];
+            // Triangulate using a triangle fan.
+            for i in 1..face.len() - 1 {
+                let indices = [face[0], face[i], face[i + 1]];
 
-            let depth_1 = [
-                rotated[face[0]].z() + CAMERA_DISTANCE,
-                rotated[face[1]].z() + CAMERA_DISTANCE,
-                rotated[face[2]].z() + CAMERA_DISTANCE,
-            ];
+                let points = [
+                    projected[indices[0]],
+                    projected[indices[1]],
+                    projected[indices[2]],
+                ];
 
-            let brightness_1 = [intensity; 3];
+                let depths = [
+                    rotated[indices[0]].z() + render_settings.camera_distance,
+                    rotated[indices[1]].z() + render_settings.camera_distance,
+                    rotated[indices[2]].z() + render_settings.camera_distance,
+                ];
 
-            // Second triangle: vertices 0, 2, 3
-            let points_2 = [projected[face[0]], projected[face[2]], projected[face[3]]];
+                let brightness = [intensity; 3];
 
-            let depth_2 = [
-                rotated[face[0]].z() + CAMERA_DISTANCE,
-                rotated[face[2]].z() + CAMERA_DISTANCE,
-                rotated[face[3]].z() + CAMERA_DISTANCE,
-            ];
-
-            let brightness_2 = [intensity; 3];
-
-            // Rasterize both triangles.
-            self.draw_triangle(&points_1, &depth_1, &brightness_1);
-            self.draw_triangle(&points_2, &depth_2, &brightness_2);
+                self.draw_triangle(&points, &depths, &brightness, &render_settings);
+            }
         }
     }
 
@@ -239,26 +251,57 @@ fn setup_terminal() {
     io::stdout().flush().unwrap();
 }
 
+#[derive(Parser)]
+struct Args {
+    /// Path to the model obj file
+    #[arg(long, default_value = "models/cube.obj")]
+    file: PathBuf,
+
+    /// The apparent size of the model, used in projection.
+    #[arg(long, default_value_t = 40.0)]
+    scale: f32,
+
+    /// The distance from the model on the Z axis.
+    #[arg(long, default_value_t = 4.0)]
+    camera_distance: f32,
+}
+
+struct RenderSettings<'a> {
+    camera_distance: f32,
+    scale: f32,
+    light: Vec3,
+    shading: &'a [u8],
+}
+
 fn main() {
+    // Parse arguments
+    let args = Args::parse();
+
+    let model_path = args.file;
+    let model = Model::parse_obj(model_path);
+
     setup_terminal();
     let mut buffer = Buffer::new(' ');
 
-    let model = parse_obj("models/cube.obj".to_string());
-
     // The global scene light
-    let light = Vec3([1.0, 1.0, 1.0]).normalize();
+    let render_settings = RenderSettings {
+        camera_distance: args.camera_distance,
+        scale: args.scale,
+        light: Vec3([1.0, 1.0, 1.0]).normalize(),
+        shading: SHADING,
+    };
 
-    // The current rotation of the cube along each axis.
+    // The current rotation of the model along each axis.
     let mut ax = 0f32;
     let mut ay = 0f32;
     let mut az = 0f32;
 
     loop {
         // Render to the buffer, and then draw it.
-        buffer.render(&model, ax, ay, az, &light);
+        buffer.render(&model, ax, ay, az, &render_settings);
         buffer.draw();
 
-        // Rotate the cube
+        // Rotate the model
         ax += 0.03;
         ay += 0.04;
         az += 0.02;
