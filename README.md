@@ -10,4 +10,5 @@ to run just use `cargo run`, or add a `--` and the parameters
 # notes
 - if you can't see it then mess around with the scale
 - since it rotates around the model origin, if your model has a local origin in a weird spot it can look funny
+- cat model from [sketchfab.com/3d-models/cat-by-sumpitueslag-93ea9cf8b1ea4f74ad5ee47447f336f1](https://sketchfab.com/3d-models/cat-by-sumpitueslag-93ea9cf8b1ea4f74ad5ee47447f336f1) credit to creator
 - no ai used for code btw
